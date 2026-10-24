@@ -72,6 +72,7 @@ export const TRANSLATION_EVENT_TYPE = {
     ENQUEUED: 'Enqueued',
     STARTED: 'Started',
     PROVIDER_FAILED: 'ProviderFailed',
+    PAIR_SKIPPED: 'PairSkipped',
     DEGRADED: 'Degraded',
     BATCH_COMPLETED: 'BatchCompleted',
     COMPLETED: 'Completed',

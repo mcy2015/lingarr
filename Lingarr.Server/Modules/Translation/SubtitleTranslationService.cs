@@ -61,7 +61,11 @@ public class SubtitleTranslationService
     private readonly HashSet<string> _recordedProviderFailures = [];
     /// <summary>Degradation edges (from → to) already recorded for this request.</summary>
     private readonly HashSet<(string From, string To)> _recordedDegradations = [];
+    /// <summary>Pair skips (service, source, target) already recorded for this request (R10-1).</summary>
+    private readonly HashSet<(string Service, string Source, string Target)> _recordedPairSkips = [];
     private readonly Dictionary<(string Source, string Target), IReadOnlyList<TranslationCandidate>> _candidatesByPair = [];
+    private readonly Dictionary<(string Source, string Target), List<PairSkipReason>> _skipReasonsByPair = [];
+    private readonly ServiceLanguagePairFilter? _languagePairFilter;
 
     /// <param name="services">Ordered translation service chain; the first entry is the primary, the rest are fallbacks.</param>
     /// <param name="logger">Logger for progress and fallback diagnostics.</param>
@@ -78,6 +82,12 @@ public class SubtitleTranslationService
     /// and the result is reused, which collapses the stacked Dialogue layers of fansub .ass files.
     /// Pass false for input without timing information, where nothing can be stacked.
     /// </param>
+    /// <param name="languagePairFilter">
+    /// Optional per-service language-pair allowlist (R10-1) consulted before the
+    /// provider capability table; null means no user narrowing. The proofread
+    /// path deliberately does not pass it — proofreading follows provider
+    /// capability rules only.
+    /// </param>
     public SubtitleTranslationService(
         IReadOnlyList<TranslationServiceEntry> services,
         ILogger logger,
@@ -85,7 +95,8 @@ public class SubtitleTranslationService
         bool useTranslatedContext = false,
         bool mergeStackedLines = true,
         IRequestPauseGate? pauseGate = null,
-        ITranslationRequestEventService? eventService = null)
+        ITranslationRequestEventService? eventService = null,
+        ServiceLanguagePairFilter? languagePairFilter = null)
     {
         if (services.Count == 0)
         {
@@ -98,9 +109,13 @@ public class SubtitleTranslationService
         _logger = logger;
         _useTranslatedContext = useTranslatedContext;
         _mergeStackedLines = mergeStackedLines;
+        _languagePairFilter = languagePairFilter;
     }
 
     private readonly record struct TranslationCandidate(TranslationServiceEntry Entry, LanguagePair Pair, int ChainIndex);
+
+    /// <summary>Why one chain provider was skipped for a pair (R10-1), used for the all-skipped error.</summary>
+    private readonly record struct PairSkipReason(string Service, string Reason);
 
     /// <summary>
     /// The provider that actually produced this run's output, derived from the
@@ -279,16 +294,17 @@ public class SubtitleTranslationService
         TranslateAbleSubtitleLine translateAbleSubtitle,
         CancellationToken cancellationToken)
     {
-        var candidates = await GetTranslationCandidates(
+        var (candidates, skipReasons) = await GetTranslationCandidates(
             translateAbleSubtitle.SourceLanguage,
             translateAbleSubtitle.TargetLanguage,
             batch: false,
+            translateAbleSubtitle.RequestId,
             cancellationToken);
 
         if (candidates.Count == 0)
         {
             throw new TranslationException(
-                $"All configured translation services were skipped, no service supports {translateAbleSubtitle.SourceLanguage}->{translateAbleSubtitle.TargetLanguage}.");
+                $"All configured translation services were skipped, no service supports {translateAbleSubtitle.SourceLanguage}->{translateAbleSubtitle.TargetLanguage}.{FormatSkipReasons(skipReasons)}");
         }
 
         Exception? lastError = null;
@@ -326,21 +342,49 @@ public class SubtitleTranslationService
     }
 
 
-    private async Task<IReadOnlyList<TranslationCandidate>> GetTranslationCandidates(
+    /// <summary>
+    /// Walks the configured services for a pair in best-match order. Skips a
+    /// provider when the user allowlist (R10-1) excludes the pair or when the
+    /// provider capability table (<c>GetLanguagePair</c>) cannot serve it;
+    /// every skip is returned with its reason so the all-skipped error can
+    /// enumerate them. Results (candidates and skip reasons) are cached per
+    /// pair — the per-request event dedup keeps the timeline clean anyway.
+    /// </summary>
+    private async Task<(IReadOnlyList<TranslationCandidate> Candidates, List<PairSkipReason> SkipReasons)> GetTranslationCandidates(
         string sourceLanguage,
         string targetLanguage,
         bool batch,
+        int? requestId,
         CancellationToken cancellationToken)
     {
         if (_candidatesByPair.TryGetValue((sourceLanguage, targetLanguage), out var cached))
         {
-            return cached;
+            return (cached, _skipReasonsByPair[(sourceLanguage, targetLanguage)]);
         }
 
         var candidates = new List<TranslationCandidate>(_services.Count);
+        var skipReasons = new List<PairSkipReason>();
         for (var index = 0; index < _services.Count; index++)
         {
             var entry = _services[index];
+
+            // R10-1: the user allowlist gates entry before any provider
+            // capability call; null (service not configured) falls through
+            // to GetLanguagePair as before.
+            var allowed = _languagePairFilter?.IsAllowed(entry.Name, sourceLanguage, targetLanguage);
+            if (allowed == false)
+            {
+                if (_loggedSkips.Add(entry.Name))
+                {
+                    _logger.LogInformation(
+                        "Skipping {Kind}translation service {Service}: {Source}->{Target} not in configured pairs.",
+                        batch ? "batch " : string.Empty, entry.Name, sourceLanguage, targetLanguage);
+                }
+                await RecordPairSkippedAsync(requestId, entry.Name, sourceLanguage, targetLanguage, "not in configured pairs");
+                skipReasons.Add(new PairSkipReason(entry.Name, $"{sourceLanguage}->{targetLanguage} not in configured pairs"));
+                continue;
+            }
+
             var pair = await entry.Service.GetLanguagePair(sourceLanguage, targetLanguage, cancellationToken);
             if (pair is null)
             {
@@ -350,6 +394,8 @@ public class SubtitleTranslationService
                         "Skipping {Kind}translation service {Service}: no support for {Source}->{Target}.",
                         batch ? "batch " : string.Empty, entry.Name, sourceLanguage, targetLanguage);
                 }
+                await RecordPairSkippedAsync(requestId, entry.Name, sourceLanguage, targetLanguage, "not supported by provider");
+                skipReasons.Add(new PairSkipReason(entry.Name, $"{sourceLanguage}->{targetLanguage} not supported by provider"));
                 continue;
             }
             candidates.Add(new TranslationCandidate(entry, pair, index));
@@ -361,7 +407,8 @@ public class SubtitleTranslationService
             .ToList();
 
         _candidatesByPair[(sourceLanguage, targetLanguage)] = sorted;
-        return sorted;
+        _skipReasonsByPair[(sourceLanguage, targetLanguage)] = skipReasons;
+        return (sorted, skipReasons);
     }
 
     private void LogFallback(TranslationCandidate candidate, string requestedSource, string requestedTarget)
@@ -384,6 +431,15 @@ public class SubtitleTranslationService
             candidate.Pair.Target,
             candidate.Pair.Tier);
     }
+
+    /// <summary>
+    /// Renders the per-service skip reasons for the all-skipped error, e.g.
+    /// " (deepl: ja-&gt;zh not in configured pairs; …)" — an empty list keeps
+    /// the message shape unchanged.
+    /// </summary>
+    private static string FormatSkipReasons(List<PairSkipReason> skipReasons) => skipReasons.Count == 0
+        ? string.Empty
+        : $" ({string.Join("; ", skipReasons.Select(skip => $"{skip.Service}: {skip.Reason}"))})";
 
     /// <summary>
     /// Persists a provider failure on the request timeline (P1-2), once per
@@ -429,6 +485,26 @@ public class SubtitleTranslationService
             TranslationStatus.InProgress,
             succeededProvider,
             $"{failedProvider} -> {succeededProvider}");
+    }
+
+    /// <summary>
+    /// Persists a chain provider skipped before translation (R10-1) on the
+    /// request timeline, once per service and pair per request — the message
+    /// carries the pair and why (user allowlist vs provider capability).
+    /// </summary>
+    private async Task RecordPairSkippedAsync(int? requestId, string service, string source, string target, string reason)
+    {
+        if (_eventService is null || requestId is not { } id || !_recordedPairSkips.Add((service, source, target)))
+        {
+            return;
+        }
+
+        await _eventService.LogTimelineEvent(
+            id,
+            TranslationEventType.PairSkipped,
+            TranslationStatus.InProgress,
+            service,
+            $"{source}->{target}: {reason}");
     }
 
     /// <summary>
@@ -557,13 +633,13 @@ public class SubtitleTranslationService
             throw new TranslationException("No batch-capable translation services are configured.");
         }
 
-        var candidates = await GetTranslationCandidates(sourceLanguage, targetLanguage, batch: true, cancellationToken);
+        var (candidates, skipReasons) = await GetTranslationCandidates(sourceLanguage, targetLanguage, batch: true, requestId, cancellationToken);
         var capableCandidates = candidates.Where(candidate => candidate.Entry.BatchService is not null).ToList();
 
         if (capableCandidates.Count == 0)
         {
             throw new TranslationException(
-                $"All configured batch translation services were skipped, no service supports {sourceLanguage}->{targetLanguage}.");
+                $"All configured batch translation services were skipped, no service supports {sourceLanguage}->{targetLanguage}.{FormatSkipReasons(skipReasons)}");
         }
 
         Exception? lastError = null;

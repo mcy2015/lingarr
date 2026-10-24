@@ -32,5 +32,8 @@ public enum TranslationEventType
     Failed,
 
     /// <summary>Translated subtitle written to disk (message carries the output path).</summary>
-    Writeback
+    Writeback,
+
+    /// <summary>A chain provider was skipped for this request (message carries the pair and the reason).</summary>
+    PairSkipped
 }

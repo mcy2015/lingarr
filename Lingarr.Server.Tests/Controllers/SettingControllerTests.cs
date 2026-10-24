@@ -220,6 +220,97 @@ public class SettingControllerTests
             notContaining: "the-plaintext-key");
     }
 
+    // ===== R10-1: service_language_pairs write-side validation =====
+
+    [Fact]
+    public async Task SetSetting_ValidLanguagePairs_WritesThrough()
+    {
+        _settingService
+            .Setup(s => s.SetSetting("service_language_pairs", It.IsAny<string>()))
+            .ReturnsAsync(true);
+
+        var action = await _controller.SetSetting(new Setting
+        {
+            Key = "service_language_pairs",
+            Value = "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\",\"*\"]}}"
+        });
+
+        Assert.IsType<OkResult>(action.Result);
+        _settingService.Verify(
+            s => s.SetSetting("service_language_pairs", "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\",\"*\"]}}"),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SetSetting_BlankLanguagePairs_WritesThroughAsClearing()
+    {
+        _settingService
+            .Setup(s => s.SetSetting("service_language_pairs", ""))
+            .ReturnsAsync(true);
+
+        var action = await _controller.SetSetting(new Setting { Key = "service_language_pairs", Value = "" });
+
+        Assert.IsType<OkResult>(action.Result);
+        _settingService.Verify(s => s.SetSetting("service_language_pairs", ""), Times.Once);
+    }
+
+    [Fact]
+    public async Task SetSetting_InvalidLanguageCode_Returns400WithoutWriting()
+    {
+        var value = "{\"deepl\":{\"sources\":[\"not-a-lang!\"],\"targets\":[\"zh\"]}}";
+
+        var action = await _controller.SetSetting(new Setting { Key = "service_language_pairs", Value = value });
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(action.Result);
+        var message = Assert.IsType<string>(badRequest.Value);
+        Assert.Contains("not-a-lang!", message);
+        Assert.Contains("deepl", message);
+        _settingService.Verify(s => s.SetSetting(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetSetting_MalformedJsonLanguagePairs_Returns400()
+    {
+        var action = await _controller.SetSetting(new Setting { Key = "service_language_pairs", Value = "{" });
+
+        Assert.IsType<BadRequestObjectResult>(action.Result);
+        _settingService.Verify(s => s.SetSetting(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetSettings_InvalidLanguagePairs_Returns400NamingTheKey()
+    {
+        var action = await _controller.SetSettings(new Dictionary<string, string>
+        {
+            ["movie_schedule"] = "0 4 * * *",
+            ["service_language_pairs"] = "not json"
+        });
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(action.Result);
+        var message = Assert.IsType<string>(badRequest.Value);
+        Assert.Contains("service_language_pairs", message);
+        _settingService.Verify(s => s.SetSettings(It.IsAny<Dictionary<string, string>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetSettings_ValidLanguagePairs_WritesThrough()
+    {
+        _settingService
+            .Setup(s => s.SetSettings(It.IsAny<Dictionary<string, string>>()))
+            .ReturnsAsync(true);
+
+        var action = await _controller.SetSettings(new Dictionary<string, string>
+        {
+            ["service_language_pairs"] = "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"
+        });
+
+        Assert.IsType<OkResult>(action.Result);
+        _settingService.Verify(
+            s => s.SetSettings(It.Is<Dictionary<string, string>>(dict =>
+                dict.ContainsKey("service_language_pairs"))),
+            Times.Once);
+    }
+
     /// <summary>Sets the controller's HttpContext principal and remote IP.</summary>
     private void SignIn(ClaimsPrincipal principal)
     {

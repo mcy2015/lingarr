@@ -3,7 +3,12 @@
 // restricted ones are checked against their language table, unreadable tables
 // count as unknown (never silently available).
 import { describe, expect, it } from 'vitest'
-import { computeChainCoverage, pairSupported, ServiceLanguageTable } from '@/cells/settings/services/chainCoverage'
+import {
+    computeChainCoverage,
+    pairAllowedByConfig,
+    pairSupported,
+    ServiceLanguageTable
+} from '@/cells/settings/services/chainCoverage'
 
 const restricted = (codes: string[]): ServiceLanguageTable => ({
     serviceType: 'deepl',
@@ -37,6 +42,77 @@ describe('pairSupported', () => {
 
     it('returns null for unreadable tables instead of guessing', () => {
         expect(pairSupported(unknown('deepl'), 'en', 'zh')).toBeNull()
+    })
+})
+
+describe('pairAllowedByConfig · R10-2 configuration filtering', () => {
+    it('allows every pair when nothing is configured — no field, or an explicit null', () => {
+        expect(pairAllowedByConfig(restricted(['en']), 'en', 'zh')).toBe(true)
+        const nulled: ServiceLanguageTable = { ...restricted(['en']), configuredPairs: null }
+        expect(pairAllowedByConfig(nulled, 'en', 'zh')).toBe(true)
+    })
+
+    it('treats a null/absent side or "*" as unrestricted on that side', () => {
+        const nullSide: ServiceLanguageTable = {
+            ...restricted(['en', 'ja', 'zh']),
+            configuredPairs: { sources: null, targets: ['zh'] }
+        }
+        expect(pairAllowedByConfig(nullSide, 'ja', 'zh')).toBe(true)
+        expect(pairAllowedByConfig(nullSide, 'ja', 'ko')).toBe(false)
+
+        const wildcard: ServiceLanguageTable = {
+            ...restricted(['en', 'ja', 'zh']),
+            configuredPairs: { sources: ['en'], targets: ['*'] }
+        }
+        expect(pairAllowedByConfig(wildcard, 'en', 'ko')).toBe(true)
+        expect(pairAllowedByConfig(wildcard, 'ja', 'ko')).toBe(false)
+    })
+
+    it('matches configured codes coarsely, same as capability codes', () => {
+        const table: ServiceLanguageTable = {
+            ...restricted(['en', 'zh']),
+            configuredPairs: { sources: ['en-US'], targets: ['zh'] }
+        }
+        expect(pairAllowedByConfig(table, 'en', 'zh')).toBe(true)
+        expect(pairAllowedByConfig(table, 'ja', 'zh')).toBe(false)
+    })
+})
+
+describe('pairSupported · R10-2 capability × configuration stacking', () => {
+    it('keeps the exact unconfigured semantics when configuredPairs is null (regression)', () => {
+        const table: ServiceLanguageTable = { ...restricted(['en', 'zh']), configuredPairs: null }
+        expect(pairSupported(table, 'en', 'zh')).toBe(true)
+        expect(pairSupported(table, 'en-US', 'zh')).toBe(true)
+        expect(pairSupported(table, 'en', 'ko')).toBe(false)
+        expect(pairSupported(unrestricted(), 'en', 'zh')).toBe(true)
+        expect(pairSupported(unknown('deepl'), 'en', 'zh')).toBeNull()
+    })
+
+    it('narrows a restricted service: pairs outside the configured set go missing', () => {
+        const table: ServiceLanguageTable = {
+            ...restricted(['en', 'ja', 'zh']),
+            configuredPairs: { sources: ['en'], targets: ['zh'] }
+        }
+        expect(pairSupported(table, 'en', 'zh')).toBe(true)
+        expect(pairSupported(table, 'ja', 'zh')).toBe(false)
+    })
+
+    it('narrows even an unrestricted service when the config excludes the pair', () => {
+        const table: ServiceLanguageTable = {
+            ...unrestricted(),
+            configuredPairs: { sources: ['en'], targets: ['zh'] }
+        }
+        expect(pairSupported(table, 'en', 'zh')).toBe(true)
+        expect(pairSupported(table, 'ja', 'zh')).toBe(false)
+    })
+
+    it('a config disallow wins over an unknown capability; allowed keeps it unknown', () => {
+        const config = { sources: ['en'], targets: ['zh'] }
+        const disallowed: ServiceLanguageTable = { ...unknown('deepl'), configuredPairs: config }
+        expect(pairSupported(disallowed, 'ja', 'zh')).toBe(false)
+
+        const allowed: ServiceLanguageTable = { ...unknown('deepl'), configuredPairs: config }
+        expect(pairSupported(allowed, 'en', 'zh')).toBeNull()
     })
 })
 
@@ -90,5 +166,23 @@ describe('computeChainCoverage', () => {
         )
 
         expect(rows[0]).toMatchObject({ available: 0, total: 1, missing: ['deepl'] })
+    })
+
+    it('lists a narrowed chain member as missing for pairs outside its configured set (R10-2)', () => {
+        const rows = computeChainCoverage(
+            ['openai', 'deepl'],
+            {
+                openai: unrestricted(),
+                deepl: {
+                    ...restricted(['en', 'ja', 'zh']),
+                    configuredPairs: { sources: ['en'], targets: ['zh'] }
+                }
+            },
+            ['en', 'ja'],
+            targets
+        )
+
+        expect(rows[0]).toMatchObject({ source: 'EN', available: 2, missing: [] })
+        expect(rows[1]).toMatchObject({ source: 'JA', available: 1, missing: ['deepl'] })
     })
 })

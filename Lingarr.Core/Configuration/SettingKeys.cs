@@ -98,6 +98,18 @@ public static class SettingKeys
         public const string ServiceType = "service_type";
         public const string DefaultServiceType = "libretranslate";
 
+        /// <summary>
+        /// R10-1 per-service language-pair allowlist, a JSON map of service →
+        /// {"sources": [...], "targets": [...]} (sources × targets cross
+        /// product, "*" wildcards a side, an omitted side is unconstrained).
+        /// No seeded row: a missing, blank or empty-map value means "follow
+        /// the built-in provider capability table". Consumed at translation
+        /// time only (<c>GetTranslationCandidates</c>), never at request
+        /// creation; write-side validation lives in SettingController via
+        /// <c>ServiceLanguagePairFilter.ValidateJson</c>.
+        /// </summary>
+        public const string ServiceLanguagePairs = "service_language_pairs";
+
         public static class OpenAi
         {
             public const string Model = "openai_model";

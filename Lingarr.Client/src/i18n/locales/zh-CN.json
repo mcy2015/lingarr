@@ -363,7 +363,8 @@
             "count": "{count} 条",
             "empty": "暂无动态。",
             "degraded": "降级 {edge}",
-            "providerFailed": "服务 {provider} 调用失败"
+            "providerFailed": "服务 {provider} 调用失败",
+            "pairSkipped": "服务 {provider} 跳过了一个语言对"
         },
         "trend": {
             "title": "产量与成本 · 近 14 天",
@@ -821,7 +822,20 @@
             "addCancel": "取消",
             "addConfirm": "添加 {count} 项",
             "addedCount": "已添加 {count} 个服务到回退链",
-            "removed": "已从回退链移除 {service}"
+            "removed": "已从回退链移除 {service}",
+            "langcapConfigured": "已设语言对",
+            "langcapConfiguredTitle": "已配置语言对——点击编辑",
+            "pairDialog": {
+                "title": "{service} 语言对",
+                "unrestricted": "不限（跟随内建能力）",
+                "sources": "源语言",
+                "targets": "目标语言",
+                "noCodes": "至少选择一个源语言和一个目标语言",
+                "builtinReference": "内建能力（只读）",
+                "cancel": "取消",
+                "save": "保存",
+                "blockedZero": "{source}→{target}：链内没有服务能服务该语言对"
+            }
         },
         "requests": {
             "title": "请求与重试"
@@ -1071,7 +1085,8 @@
             "batchCompleted": "批次完成",
             "completed": "翻译完成",
             "failed": "翻译失败",
-            "writeback": "写回字幕"
+            "writeback": "写回字幕",
+            "pairSkipped": "{provider} 已跳过——{reason}"
         }
     },
     "proofread": {

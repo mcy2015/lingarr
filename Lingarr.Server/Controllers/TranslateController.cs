@@ -421,9 +421,15 @@ public class TranslateController : ControllerBase
         CancellationToken cancellationToken)
     {
         var serviceType = TranslationServices.Parse(await _settings.GetSetting(SettingKeys.Translation.ServiceType))[0];
+        // R10-1: this path bypasses the pipeline, so the allowlist is read
+        // here explicitly. No request row exists for ad-hoc line translations,
+        // so skips surface through the log only (no timeline events).
+        var languagePairFilter = ServiceLanguagePairFilter.Parse(
+            await _settings.GetSetting(SettingKeys.Translation.ServiceLanguagePairs));
         var subtitleTranslator = new SubtitleTranslationService(
             _translationServiceFactory.CreateTranslationServices([serviceType]),
-            _logger);
+            _logger,
+            languagePairFilter: languagePairFilter);
 
         if (translateAbleSubtitleLine.SubtitleLine == "")
         {
@@ -506,6 +512,12 @@ public class TranslateController : ControllerBase
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        // R10-1: the user allowlist is static (no provider call), so every
+        // branch — including the failure ones — reports the configured slice.
+        var configuredPairs = ToConfiguredPairs(
+            ServiceLanguagePairFilter.Parse(await _settings.GetSetting(SettingKeys.Translation.ServiceLanguagePairs)),
+            serviceType);
+
         ITranslationService service;
         try
         {
@@ -517,7 +529,8 @@ public class TranslateController : ControllerBase
             {
                 ServiceType = serviceType,
                 Status = "unknown",
-                Message = ex.Message
+                Message = ex.Message,
+                ConfiguredPairs = configuredPairs
             });
         }
 
@@ -529,7 +542,8 @@ public class TranslateController : ControllerBase
                 ServiceType = serviceType,
                 // empty list = no language gating: any culture-valid pair goes
                 Status = languages.Count > 0 ? "restricted" : "unrestricted",
-                Languages = languages
+                Languages = languages,
+                ConfiguredPairs = configuredPairs
             });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -543,9 +557,31 @@ public class TranslateController : ControllerBase
             {
                 ServiceType = serviceType,
                 Status = "unknown",
-                Message = ex.Message
+                Message = ex.Message,
+                ConfiguredPairs = configuredPairs
             });
         }
+    }
+
+    /// <summary>
+    /// Maps the parsed allowlist to the response slice of one service; null
+    /// when the service is not configured (the JSON then omits the property,
+    /// nulls are suppressed).
+    /// </summary>
+    private static Models.Api.ConfiguredLanguagePairs? ToConfiguredPairs(
+        ServiceLanguagePairFilter? filter,
+        string serviceType)
+    {
+        if (filter is null || !filter.TryGet(serviceType, out var sources, out var targets))
+        {
+            return null;
+        }
+
+        return new Models.Api.ConfiguredLanguagePairs
+        {
+            Sources = sources.ToList(),
+            Targets = targets.ToList()
+        };
     }
 
 }

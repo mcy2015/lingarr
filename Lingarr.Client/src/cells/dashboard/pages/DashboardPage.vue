@@ -432,6 +432,9 @@ const feedText = (event: ITranslationRequestEventSummary): string => {
     if (event.eventType === TRANSLATION_EVENT_TYPE.PROVIDER_FAILED && event.provider) {
         return t('overview.feed.providerFailed', { provider: event.provider })
     }
+    if (event.eventType === TRANSLATION_EVENT_TYPE.PAIR_SKIPPED && event.provider) {
+        return t('overview.feed.pairSkipped', { provider: event.provider })
+    }
     return event.message ?? statusLabel(event.status)
 }
 

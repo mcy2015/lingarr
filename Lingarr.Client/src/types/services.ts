@@ -527,6 +527,9 @@ export interface IServiceLanguageResponse {
     status: 'restricted' | 'unrestricted' | 'unknown'
     languages: ILanguage[]
     message?: string | null
+    /// R10-2 per-service configured language pairs (camelCase wire form);
+    /// null/absent when the service is not narrowed by configuration.
+    configuredPairs?: { sources?: string[] | null; targets?: string[] | null } | null
 }
 
 /// Overview pipeline strip payload (server gap-audit A2).

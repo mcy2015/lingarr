@@ -1,8 +1,10 @@
+using Lingarr.Core.Configuration;
 using Lingarr.Core.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Lingarr.Server.Modules.Auth;
 using Lingarr.Server.Modules.Settings;
+using Lingarr.Server.Modules.Translation;
 
 namespace Lingarr.Server.Controllers;
 
@@ -61,6 +63,17 @@ public class SettingController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<bool>> SetSetting([FromBody] Setting setting)
     {
+        // R10-1: the language-pair allowlist is validated before it is stored;
+        // every other key keeps its historical write path untouched.
+        if (setting.Key == SettingKeys.Translation.ServiceLanguagePairs)
+        {
+            var validationError = ServiceLanguagePairFilter.ValidateJson(setting.Value);
+            if (validationError != null)
+            {
+                return BadRequest(validationError);
+            }
+        }
+
         var value = await _settingService.SetSetting(setting.Key, setting.Value);
         if (value)
         {
@@ -83,6 +96,17 @@ public class SettingController : ControllerBase
     [HttpPost("multiple/set")]
     public async Task<ActionResult<bool>> SetSettings([FromBody] Dictionary<string, string> settings)
     {
+        // R10-1: validate the allowlist key inside the batch before any write;
+        // the rejection names the key so the client can point at the field.
+        if (settings.TryGetValue(SettingKeys.Translation.ServiceLanguagePairs, out var pairsValue))
+        {
+            var validationError = ServiceLanguagePairFilter.ValidateJson(pairsValue);
+            if (validationError != null)
+            {
+                return BadRequest($"Invalid value for '{SettingKeys.Translation.ServiceLanguagePairs}': {validationError}");
+            }
+        }
+
         var success = await _settingService.SetSettings(settings);
         if (success)
         {

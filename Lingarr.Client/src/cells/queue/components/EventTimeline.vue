@@ -77,6 +77,13 @@ const eventLabel = (event: ITranslationRequestEvent): string => {
             return t('translations.timeline.started')
         case TRANSLATION_EVENT_TYPE.PROVIDER_FAILED:
             return t('translations.timeline.providerFailed', { provider: event.provider ?? '' })
+        case TRANSLATION_EVENT_TYPE.PAIR_SKIPPED:
+            // the server message carries the pair + reason and is folded into
+            // the label itself (see eventMessage)
+            return t('translations.timeline.pairSkipped', {
+                provider: event.provider ?? '',
+                reason: event.message ?? ''
+            })
         case TRANSLATION_EVENT_TYPE.DEGRADED:
             return t('translations.timeline.degraded', { provider: event.provider ?? '' })
         case TRANSLATION_EVENT_TYPE.BATCH_COMPLETED:
@@ -99,6 +106,9 @@ const eventLabel = (event: ITranslationRequestEvent): string => {
 const eventMessage = (event: ITranslationRequestEvent): string | null => {
     if (event.eventType === TRANSLATION_EVENT_TYPE.DEGRADED && event.message) {
         return formatDegradationEdge(event.message)
+    }
+    if (event.eventType === TRANSLATION_EVENT_TYPE.PAIR_SKIPPED) {
+        return null
     }
     return event.message ?? null
 }

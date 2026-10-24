@@ -363,7 +363,8 @@
             "count": "{count} events",
             "empty": "No activity yet.",
             "degraded": "degraded {edge}",
-            "providerFailed": "provider {provider} failed"
+            "providerFailed": "provider {provider} failed",
+            "pairSkipped": "provider {provider} skipped a language pair"
         },
         "trend": {
             "title": "Output & cost · last 14 days",
@@ -821,7 +822,20 @@
             "addCancel": "Cancel",
             "addConfirm": "Add {count}",
             "addedCount": "Added {count} services to the fallback chain",
-            "removed": "{service} removed from the fallback chain"
+            "removed": "{service} removed from the fallback chain",
+            "langcapConfigured": "pairs set",
+            "langcapConfiguredTitle": "Language pairs configured — click to edit",
+            "pairDialog": {
+                "title": "{service} language pairs",
+                "unrestricted": "Unrestricted (follow built-in capability)",
+                "sources": "Sources",
+                "targets": "Targets",
+                "noCodes": "Select at least one source and one target",
+                "builtinReference": "Built-in capability (read-only)",
+                "cancel": "Cancel",
+                "save": "Save",
+                "blockedZero": "{source}→{target}: no service in the chain can serve this pair"
+            }
         },
         "requests": {
             "title": "Requests & retries"
@@ -1071,7 +1085,8 @@
             "batchCompleted": "Batch completed",
             "completed": "Completed",
             "failed": "Failed",
-            "writeback": "Subtitle written back"
+            "writeback": "Subtitle written back",
+            "pairSkipped": "{provider} skipped — {reason}"
         }
     },
     "proofread": {

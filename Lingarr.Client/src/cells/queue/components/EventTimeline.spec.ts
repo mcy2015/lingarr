@@ -87,4 +87,30 @@ describe('EventTimeline', () => {
 
         expect(wrapper.emitted('refresh')).toBeTruthy()
     })
+
+    it('labels PairSkipped events with the provider and the folded-in reason (R10-2)', () => {
+        const wrapper = mount(EventTimeline, {
+            props: {
+                events: [
+                    makeEvent(
+                        6,
+                        TRANSLATION_EVENT_TYPE.PAIR_SKIPPED,
+                        'deepl',
+                        'ja->zh: not in configured pairs',
+                        '2026-10-13T15:38:00Z'
+                    )
+                ]
+            },
+            global: { plugins: [i18n] }
+        })
+
+        const row = wrapper.find('[data-test="timeline-6"]')
+        expect(row.text()).toContain(
+            en.translations.timeline.pairSkipped
+                .replace('{provider}', 'deepl')
+                .replace('{reason}', 'ja->zh: not in configured pairs')
+        )
+        // the reason is folded into the label — the meta line must not repeat it
+        expect(row.text().match(/not in configured pairs/g)).toHaveLength(1)
+    })
 })

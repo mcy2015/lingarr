@@ -1,7 +1,8 @@
 <template>
     <!-- ═══ 回退顺序卡(原型 screen-06 A 组 .fb-row 形态):service_type
          JSON 数组的唯一编辑点 —— ↑↓/移除/添加全部写回数组,首位即默认服务。
-         langcap chip 三态只读派生(GET /api/translate/languages/{serviceType})。 -->
+         langcap chip 派生自 GET /api/translate/languages/{serviceType}:点击
+         打开该服务的语言对编辑弹窗(R10-2),已配置服务显示第四态徽标。 -->
     <div class="border-line bg-secondary rounded-md border" data-test="fallback-card">
         <div class="border-line flex flex-wrap items-center gap-2.5 border-b px-4 py-3">
             <h2 class="text-[13px] font-semibold">{{ t('settings.fallback.title') }}</h2>
@@ -23,14 +24,14 @@
                 :data-test="`fb-role-${index}`">
                 {{ index === 0 ? t('settings.fallback.primary') : t('settings.fallback.fallbackSlot') }}
             </span>
-            <!-- langcap chip:三态只读派生,点击仅 toast -->
+            <!-- langcap chip:能力三态 + 已配置第四态,点击打开语言对编辑弹窗 -->
             <button
                 type="button"
                 class="mono cursor-pointer rounded-[3px] border px-1.5 py-px text-[10.5px] transition-colors"
                 :class="langcapClass(member)"
                 :data-test="`fb-langcap-${index}`"
                 :title="langcapTitle(member)"
-                @click="toastStore.push({ message: t('settings.fallback.langcapReadonly'), type: 'info' })">
+                @click="openPairDialog(member)">
                 {{ langcapLabel(member) }}
             </button>
             <span class="ml-auto flex flex-none gap-1.5">
@@ -114,6 +115,12 @@
                 </button>
             </div>
         </div>
+        <!-- R10-2 语言对编辑弹窗:仅链上成员的 chip 可打开;关闭后重取链上
+             语言表,让「已配置」徽标与弹窗内状态保持一致 -->
+        <LanguagePairDialog
+            v-if="pairDialogService"
+            :service-type="pairDialogService"
+            @close="closePairDialog" />
     </div>
 </template>
 
@@ -127,6 +134,7 @@ import { useToastStore } from '@/cells/app/stores/toast'
 import useServiceChain from '@/cells/settings/composables/useServiceChain'
 import { translateService } from '@/cells/app/api/translateService'
 import { ServiceLanguageTable } from '@/cells/settings/services/chainCoverage'
+import LanguagePairDialog from '@/cells/settings/components/LanguagePairDialog.vue'
 
 const props = defineProps<{
     /// health rows for the dots (the providers grid fetches them already)
@@ -154,7 +162,7 @@ function dotFor(member: string): string {
     return 'bg-danger'
 }
 
-// ── langcap 派生(只读)──────────────────────────────────────────
+// ── langcap 派生(能力三态 + R10-2 已配置第四态) ────────────────
 const tables = ref<Record<string, ServiceLanguageTable>>({})
 
 /// 设置 store 异步加载完成可能晚于挂载(mount 时链常为空),immediate
@@ -176,7 +184,8 @@ async function fetchTables(): Promise<void> {
             next[members[index]] = {
                 serviceType: result.value.serviceType,
                 status: result.value.status,
-                languages: result.value.languages
+                languages: result.value.languages,
+                configuredPairs: result.value.configuredPairs ?? null
             }
         } else {
             next[members[index]] = { serviceType: members[index], status: 'unknown', languages: [] }
@@ -188,15 +197,17 @@ async function fetchTables(): Promise<void> {
 function langcapLabel(member: string): string {
     const table = tables.value[member]
     if (!table) return t('settings.fallback.langcapUnknown')
+    if (table.configuredPairs != null) return t('settings.fallback.langcapConfigured')
     if (table.status === 'unrestricted') return t('settings.fallback.langcapUnrestricted')
     if (table.status === 'restricted') return t('settings.fallback.langcapAll')
     return t('settings.fallback.langcapUnknown')
 }
 
-/// title 附带语言表前几个语言码(restricted 且表非空时)
+/// title 附带语言表前几个语言码(restricted 且表非空时);已配置态提示点击编辑
 function langcapTitle(member: string): string {
     const table = tables.value[member]
     if (!table) return t('settings.fallback.langcapUnknownTitle')
+    if (table.configuredPairs != null) return t('settings.fallback.langcapConfiguredTitle')
     if (table.status === 'unrestricted') return t('settings.fallback.langcapUnrestrictedTitle')
     if (table.status === 'restricted') {
         const codes = table.languages.map((language) => language.code)
@@ -209,6 +220,9 @@ function langcapTitle(member: string): string {
 
 function langcapClass(member: string): string {
     const table = tables.value[member]
+    if (table?.configuredPairs != null) {
+        return 'border-accent bg-accent/10 text-accent'
+    }
     if (table?.status === 'restricted') {
         return 'border-success/40 bg-success/10 text-success-content'
     }
@@ -216,6 +230,19 @@ function langcapClass(member: string): string {
         return 'border-line bg-tertiary text-secondary-content'
     }
     return 'border-line bg-tertiary text-secondary-content/70'
+}
+
+// ── 语言对编辑弹窗(R10-2) ─────────────────────────────────
+const pairDialogService = ref<string | null>(null)
+
+function openPairDialog(member: string): void {
+    pairDialogService.value = member
+}
+
+function closePairDialog(): void {
+    pairDialogService.value = null
+    // 弹窗可能改写了该服务的语言对配置,重取链上表刷新徽标态
+    void fetchTables()
 }
 
 // ── 写回 service_type 数组 ──────────────────────────────────────

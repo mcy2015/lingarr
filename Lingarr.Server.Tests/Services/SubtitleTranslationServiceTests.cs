@@ -1301,4 +1301,185 @@ public class SubtitleTranslationServiceTests
     }
 
     #endregion
+
+    #region Per-service language-pair allowlist (R10-1)
+
+    [Fact]
+    public async Task LanguagePairFilter_ConfiguredServiceFilteredOut_FallsToNextAndRecordsPairSkipped()
+    {
+        var eventService = new Mock<ITranslationRequestEventService>();
+        var deepl = MockChainService(ExactPair, text => $"deepl:{text}");
+        var libre = MockChainService(ExactPair, text => $"libre:{text}");
+        var service = new SubtitleTranslationService(
+            [
+                new TranslationServiceEntry("deepl", deepl.Object, null),
+                new TranslationServiceEntry("libretranslate", libre.Object, null)
+            ],
+            NullLogger.Instance,
+            eventService: eventService.Object,
+            languagePairFilter: ServiceLanguagePairFilter.Parse(
+                "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"));
+
+        var result = await service.TranslateSubtitleLine(
+            new TranslateAbleSubtitleLine
+            {
+                SubtitleLine = "hello",
+                SourceLanguage = "ja",
+                TargetLanguage = "zh",
+                RequestId = 2417
+            },
+            CancellationToken.None);
+
+        Assert.Equal("libre:hello", result.Translation);
+        Assert.Equal("libretranslate", result.Service);
+        eventService.Verify(e => e.LogTimelineEvent(
+            2417, TranslationEventType.PairSkipped, TranslationStatus.InProgress,
+            "deepl", "ja->zh: not in configured pairs"),
+            Times.Once);
+        deepl.Verify(d => d.GetLanguagePair(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never,
+            "a filtered service must not even be asked for its capability table");
+    }
+
+    [Fact]
+    public async Task LanguagePairFilter_PairSkippedEvent_IsRecordedOncePerRequest()
+    {
+        var eventService = new Mock<ITranslationRequestEventService>();
+        var deepl = MockChainService(ExactPair, text => $"deepl:{text}");
+        var libre = MockChainService(ExactPair, text => $"libre:{text}");
+        var service = new SubtitleTranslationService(
+            [
+                new TranslationServiceEntry("deepl", deepl.Object, null),
+                new TranslationServiceEntry("libretranslate", libre.Object, null)
+            ],
+            NullLogger.Instance,
+            eventService: eventService.Object,
+            languagePairFilter: ServiceLanguagePairFilter.Parse(
+                "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"));
+
+        for (var line = 0; line < 3; line++)
+        {
+            await service.TranslateSubtitleLine(
+                new TranslateAbleSubtitleLine
+                {
+                    SubtitleLine = $"line {line}",
+                    SourceLanguage = "ja",
+                    TargetLanguage = "zh",
+                    RequestId = 2417
+                },
+                CancellationToken.None);
+        }
+
+        eventService.Verify(e => e.LogTimelineEvent(
+            2417, TranslationEventType.PairSkipped, TranslationStatus.InProgress,
+            "deepl", "ja->zh: not in configured pairs"),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task LanguagePairFilter_AllowedPair_StillUsesConfiguredService()
+    {
+        var deepl = MockChainService(ExactPair, text => $"deepl:{text}");
+        var service = new SubtitleTranslationService(
+            [new TranslationServiceEntry("deepl", deepl.Object, null)],
+            NullLogger.Instance,
+            languagePairFilter: ServiceLanguagePairFilter.Parse(
+                "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"));
+
+        var result = await service.TranslateSubtitleLine(
+            new TranslateAbleSubtitleLine { SubtitleLine = "hello", SourceLanguage = "en", TargetLanguage = "zh" },
+            CancellationToken.None);
+
+        Assert.Equal("deepl:hello", result.Translation);
+    }
+
+    [Fact]
+    public async Task LanguagePairFilter_ServiceNotConfigured_BehavesAsWithoutFilter()
+    {
+        // the allowlist entry for deepl must not narrow other chain members
+        var openai = MockChainService(ExactPair, text => $"zh:{text}");
+        var service = new SubtitleTranslationService(
+            [new TranslationServiceEntry("openai", openai.Object, null)],
+            NullLogger.Instance,
+            eventService: new Mock<ITranslationRequestEventService>().Object,
+            languagePairFilter: ServiceLanguagePairFilter.Parse(
+                "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"));
+
+        var result = await service.TranslateSubtitleLine(
+            new TranslateAbleSubtitleLine { SubtitleLine = "hi", SourceLanguage = "en", TargetLanguage = "zh" },
+            CancellationToken.None);
+
+        Assert.Equal("zh:hi", result.Translation);
+    }
+
+    [Fact]
+    public async Task LanguagePairFilter_AllServicesSkipped_ThrowsWithPerServiceReasons()
+    {
+        var deepl = MockChainService(ExactPair, _ => "unused");
+        var libre = MockService(pair: null, _ => "unused");
+        var service = new SubtitleTranslationService(
+            [
+                new TranslationServiceEntry("deepl", deepl.Object, null),
+                new TranslationServiceEntry("libretranslate", libre.Object, null)
+            ],
+            NullLogger.Instance,
+            languagePairFilter: ServiceLanguagePairFilter.Parse(
+                "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"));
+
+        var exception = await Assert.ThrowsAsync<TranslationException>(() => service.TranslateSubtitleLine(
+            new TranslateAbleSubtitleLine { SubtitleLine = "hi", SourceLanguage = "ja", TargetLanguage = "zh", RequestId = 5 },
+            CancellationToken.None));
+
+        Assert.Contains("deepl: ja->zh not in configured pairs", exception.Message);
+        Assert.Contains("libretranslate: ja->zh not supported by provider", exception.Message);
+    }
+
+    [Fact]
+    public async Task LanguagePairFilter_BatchPath_AllFiltered_ThrowsWithReason()
+    {
+        var translationMock = new Mock<ITranslationService>();
+        translationMock
+            .Setup(t => t.GetLanguagePair(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ExactPair);
+        var batchMock = new Mock<IBatchTranslationService>();
+        var service = new SubtitleTranslationService(
+            [new TranslationServiceEntry("deepl", translationMock.Object, batchMock.Object)],
+            NullLogger.Instance,
+            languagePairFilter: ServiceLanguagePairFilter.Parse(
+                "{\"deepl\":{\"sources\":[\"en\"],\"targets\":[\"zh\"]}}"));
+
+        var exception = await Assert.ThrowsAsync<TranslationException>(() => service.ProcessSubtitleBatch(
+            [Subtitle(1, "a")],
+            "ja", "zh",
+            stripSubtitleFormatting: false,
+            preserveLineBreaks: false,
+            CancellationToken.None,
+            requestId: 3));
+
+        Assert.Contains("deepl: ja->zh not in configured pairs", exception.Message);
+    }
+
+    [Fact]
+    public async Task CapabilitySkip_RecordsPairSkippedEventEvenWithoutFilter()
+    {
+        // the pre-existing capability skip becomes visible on the timeline too
+        var eventService = new Mock<ITranslationRequestEventService>();
+        var none = MockService(pair: null, _ => "unused");
+        var service = new SubtitleTranslationService(
+            [new TranslationServiceEntry("deepl", none.Object, null)],
+            NullLogger.Instance,
+            eventService: eventService.Object);
+
+        await Assert.ThrowsAsync<TranslationException>(() => service.TranslateSubtitleLine(
+            new TranslateAbleSubtitleLine { SubtitleLine = "hi", SourceLanguage = "en", TargetLanguage = "zh", RequestId = 9 },
+            CancellationToken.None));
+
+        eventService.Verify(e => e.LogTimelineEvent(
+            9, TranslationEventType.PairSkipped, TranslationStatus.InProgress,
+            "deepl", "en->zh: not supported by provider"),
+            Times.Once);
+    }
+
+    #endregion
 }

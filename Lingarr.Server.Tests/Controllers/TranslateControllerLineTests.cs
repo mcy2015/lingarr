@@ -55,7 +55,8 @@ public class TranslateControllerLineTests
 
     private static Harness CreateHarness(
         string? serviceTypeSetting,
-        Mock<ITranslationService>? primaryServiceMock = null)
+        Mock<ITranslationService>? primaryServiceMock = null,
+        string? languagePairsSetting = null)
     {
         primaryServiceMock ??= CreateTranslationService(text => $"translated:{text}");
         var fallbackServiceMock = CreateTranslationService(text => $"fallback:{text}");
@@ -64,6 +65,12 @@ public class TranslateControllerLineTests
         settingServiceMock
             .Setup(settingService => settingService.GetSetting(SettingKeys.Translation.ServiceType))
             .ReturnsAsync(serviceTypeSetting);
+        if (languagePairsSetting != null)
+        {
+            settingServiceMock
+                .Setup(settingService => settingService.GetSetting(SettingKeys.Translation.ServiceLanguagePairs))
+                .ReturnsAsync(languagePairsSetting);
+        }
 
         var translationServiceFactoryMock = new Mock<ITranslationServiceFactory>();
         translationServiceFactoryMock
@@ -250,5 +257,41 @@ public class TranslateControllerLineTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             harness.Controller.TranslateLine(NewLine(), cancellationTokenSource.Token));
+    }
+
+    // ===== Per-service language-pair allowlist (R10-1) =====
+
+    [Fact]
+    public async Task TranslateLine_LanguagePairFilterBlocksPair_ThrowsWithReason()
+    {
+        // the ad-hoc line path bypasses the pipeline, so the controller must
+        // read and forward the allowlist itself
+        var harness = CreateHarness(
+            "openai",
+            languagePairsSetting: "{\"openai\":{\"sources\":[\"ja\"],\"targets\":[\"zh\"]}}");
+
+        var exception = await Assert.ThrowsAsync<TranslationException>(() =>
+            harness.Controller.TranslateLine(NewLine(), CancellationToken.None));
+
+        Assert.Contains("en->es not in configured pairs", exception.Message);
+        harness.PrimaryServiceMock.Verify(translationService => translationService.TranslateAsync(
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            It.IsAny<List<string>?>(),
+            It.IsAny<List<string>?>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TranslateLine_LanguagePairFilterAllowsPair_Translates()
+    {
+        var harness = CreateHarness(
+            "openai",
+            languagePairsSetting: "{\"openai\":{\"sources\":[\"en\"],\"targets\":[\"es\"]}}");
+
+        var result = await harness.Controller.TranslateLine(NewLine(), CancellationToken.None);
+
+        Assert.Equal("translated:Hello there", result);
     }
 }

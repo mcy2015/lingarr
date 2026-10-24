@@ -9,6 +9,7 @@ export const SETTINGS = {
     SONARR_URL: 'sonarr_url',
     SOURCE_LANGUAGES: 'source_languages',
     TARGET_LANGUAGES: 'target_languages',
+    SERVICE_LANGUAGE_PAIRS: 'service_language_pairs',
     SONARR_SETTINGS_COMPLETED: 'sonarr_settings_completed',
     RADARR_SETTINGS_COMPLETED: 'radarr_settings_completed',
     SERVICE_TYPE: 'service_type',
@@ -97,6 +98,9 @@ export interface ISettings {
     translation_schedule: string
     source_languages: string | ILanguage[]
     target_languages: string | ILanguage[]
+    /// R10-2 per-service language-pair routing map, stored as a JSON string
+    /// (e.g. {"deepl":{"sources":["en"],"targets":["zh"]}}); absence = no restriction.
+    service_language_pairs: string
     automation_enabled: string
     sonarr_settings_completed: string
     radarr_settings_completed: string

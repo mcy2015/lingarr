@@ -31,6 +31,14 @@ public sealed record TranslationDispatch(
     public int ContextBefore { get; init; }
     public int ContextAfter { get; init; }
     public bool UseTranslatedContext { get; init; }
+
+    /// <summary>
+    /// Optional per-service language-pair allowlist (R10-1) narrowing the
+    /// chain at translation time; null when the setting is absent, blank,
+    /// an empty map or unparsable — see <see cref="ServiceLanguagePairFilter.Parse"/>
+    /// (a corrupt stored value never breaks dispatch).
+    /// </summary>
+    public ServiceLanguagePairFilter? LanguagePairFilter { get; init; }
 }
 
 /// <summary>

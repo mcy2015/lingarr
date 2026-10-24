@@ -49,7 +49,8 @@ public class TranslationPipeline : ITranslationPipeline
             SettingKeys.Translation.PreserveLineBreaks,
             SettingKeys.Translation.AiContextBefore,
             SettingKeys.Translation.AiContextAfter,
-            SettingKeys.Translation.AiContextUseTranslated
+            SettingKeys.Translation.AiContextUseTranslated,
+            SettingKeys.Translation.ServiceLanguagePairs
         ]);
 
         var serviceNames = TranslationServices.Parse(settings[SettingKeys.Translation.ServiceType]);
@@ -77,7 +78,13 @@ public class TranslationPipeline : ITranslationPipeline
             ContextAfter = int.TryParse(settings[SettingKeys.Translation.AiContextAfter], out var after)
                 ? after
                 : 0,
-            UseTranslatedContext = settings[SettingKeys.Translation.AiContextUseTranslated] == "true"
+            UseTranslatedContext = settings[SettingKeys.Translation.AiContextUseTranslated] == "true",
+            // R10-1: re-read per dispatch so configuration changes apply to
+            // resumed requests too. GetSettings omits rows that do not exist,
+            // so TryGetValue is the only safe access here.
+            LanguagePairFilter = settings.TryGetValue(SettingKeys.Translation.ServiceLanguagePairs, out var rawPairs)
+                ? ServiceLanguagePairFilter.Parse(rawPairs, _logger)
+                : null
         };
     }
 
@@ -101,7 +108,7 @@ public class TranslationPipeline : ITranslationPipeline
 
             var translator = new SubtitleTranslationService(
                 dispatch.Services, _logger, _progressService, pauseGate: _asyncTranslationRegistry,
-                eventService: _eventService);
+                eventService: _eventService, languagePairFilter: dispatch.LanguagePairFilter);
             var translated = await translator.TranslateSubtitlesBatch(
                 run.Subtitles,
                 run.Request,
@@ -127,7 +134,7 @@ public class TranslationPipeline : ITranslationPipeline
         // caller opts out of the merge that collapses same-timed .ass layers.
         var individualTranslator = new SubtitleTranslationService(
             dispatch.Services, _logger, _progressService, dispatch.UseTranslatedContext, run.MergeStackedLines,
-            eventService: _eventService);
+            eventService: _eventService, languagePairFilter: dispatch.LanguagePairFilter);
         var translatedItems = await individualTranslator.TranslateSubtitles(
             run.Subtitles,
             run.Request,

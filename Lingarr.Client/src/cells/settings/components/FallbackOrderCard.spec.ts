@@ -19,7 +19,8 @@ const getServiceLanguages = vi.hoisted(() => vi.fn())
 
 vi.mock('@/cells/app/api/translateService', () => ({
     translateService: () => ({
-        getServiceLanguages
+        getServiceLanguages,
+        getLanguages: vi.fn().mockResolvedValue([])
     })
 }))
 
@@ -263,7 +264,7 @@ describe('FallbackOrderCard · 添加(①A 勾选确认)', () => {
     })
 })
 
-describe('FallbackOrderCard · langcap 派生(只读)', () => {
+describe('FallbackOrderCard · langcap 派生 + 语言对弹窗(R10-2)', () => {
     it('derives the three chip states from the per-service language tables', async () => {
         getServiceLanguages.mockImplementation(async (serviceType: string) => {
             if (serviceType === 'openai') {
@@ -298,11 +299,38 @@ describe('FallbackOrderCard · langcap 派生(只读)', () => {
         expect(title).toContain('en, zh, ja')
     })
 
-    it('toasts derived-read-only instead of editing on chip click', async () => {
+    it('opens the per-service language-pair dialog on chip click instead of toasting', async () => {
         const { wrapper, toastStore } = await mountCard('["openai"]', [health('openai', 'OpenAI')])
 
         await wrapper.find('[data-test="fb-langcap-0"]').trigger('click')
+        await flushPromises()
 
-        expect(toastStore.toasts[0].message).toBe(en.settings.fallback.langcapReadonly)
+        expect(toastStore.toasts).toHaveLength(0)
+        // the dialog teleports to document.body and names the clicked service
+        const dialog = document.querySelector('[data-test="pair-dialog"]')
+        expect(dialog).not.toBeNull()
+        expect(dialog!.textContent).toContain(
+            en.settings.fallback.pairDialog.title.replace('{service}', 'openai')
+        )
+
+        // unmount clears the teleported dialog — no leak into later tests
+        wrapper.unmount()
+        expect(document.querySelector('[data-test="pair-dialog"]')).toBeNull()
+    })
+
+    it('renders the configured chip state with an accent border when ConfiguredPairs is present', async () => {
+        getServiceLanguages.mockImplementation(async (serviceType: string) => ({
+            serviceType,
+            status: 'restricted',
+            languages: [{ code: 'en', name: 'English' }],
+            configuredPairs: { sources: ['en'], targets: ['zh'] }
+        }))
+
+        const { wrapper } = await mountCard('["deepl"]', [health('deepl', 'DeepL')])
+
+        const chip = wrapper.find('[data-test="fb-langcap-0"]')
+        expect(chip.text()).toBe(en.settings.fallback.langcapConfigured)
+        expect(chip.attributes('title')).toBe(en.settings.fallback.langcapConfiguredTitle)
+        expect(chip.classes()).toContain('border-accent')
     })
 })
