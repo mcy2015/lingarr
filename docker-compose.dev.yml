@@ -46,10 +46,10 @@ services:
       retries: 12
       start_period: 30s
     volumes:
-      - ../media/data/movies:/movies
-      - ../media/data/tv:/tv
-      - ../media/data/series/anime:/anime
-      - ../media/data/config:/app/config
+      - ../../data/media/data/movies:/movies
+      - ../../data/media/data/tv:/tv
+      - ../../data/media/data/series/anime:/anime
+      - ../../data/media/data/config:/app/config
     ports:
       - "9877:9876"
     networks:
@@ -120,7 +120,7 @@ services:
 #    ports:
 #      - 5001:5000
 #    volumes:
-#      - ../media/libretranslate:/home/libretranslate/.local/share/argos-translate
+#      - ../../data/media/libretranslate:/home/libretranslate/.local/share/argos-translate
 #    networks:
 #      - lingarr
 #    healthcheck:
@@ -132,7 +132,7 @@ services:
     environment:
       - TZ=Europe/Amsterdam
     volumes:
-      - ../media/data/movies:/movies
+      - ../../data/media/data/movies:/movies
     restart: unless-stopped
     ports:
       - 7878:7878
@@ -145,8 +145,8 @@ services:
     environment:
       - TZ=Europe/Amsterdam
     volumes:
-      - ../media/data/tv:/tv
-      - ../media/data/series/anime:/anime
+      - ../../data/media/data/tv:/tv
+      - ../../data/media/data/series/anime:/anime
     restart: unless-stopped
     ports:
       - 8989:8989

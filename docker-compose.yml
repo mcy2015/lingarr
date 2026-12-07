@@ -34,9 +34,9 @@ services:
       - ./data:/app/config
       # 媒体目录(必须可写):翻译结果要写回媒体目录(外挂字幕归整/重命名),
       # 只读挂载会导致写回失败;应用内配置媒体源时用容器路径(/movies、/tv)。
-      - ../media/data/movies:/movies
-      - ../media/data/tv:/tv
-      - ../media/data/series/anime:/anime
+      - ../../data/media/data/movies:/movies
+      - ../../data/media/data/tv:/tv
+      - ../../data/media/data/series/anime:/anime
     ports:
       - "9878:9876"
     # stdout 由 docker json-file 驱动落盘并轮转,防止 NAS 长跑日志无限增长;
